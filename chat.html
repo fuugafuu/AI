@@ -115,6 +115,11 @@ hr{border:0;border-top:1px solid rgba(255,255,255,0.06);margin:10px 0}
       <div class="row" style="margin-top:8px">
         <button class="btn" id="btnSend">送信</button>
         <button class="btn" id="btnCopyLast">最後のAI返答をコピー</button>
+        <button class="btn" id="btnSpeakLast">最後のAI返答を話す</button>
+        <div class="toggle">
+          <input type="checkbox" id="autoSpeak">
+          <label for="autoSpeak" class="small">AI返答を自動で話す</label>
+        </div>
         <span class="badge" id="infoBadge">ready</span>
       </div>
     </div>
@@ -151,6 +156,8 @@ const ui = {
   input: document.getElementById('input'),
   btnSend: document.getElementById('btnSend'),
   btnCopyLast: document.getElementById('btnCopyLast'),
+  btnSpeakLast: document.getElementById('btnSpeakLast'),
+  autoSpeak: document.getElementById('autoSpeak'),
   infoBadge: document.getElementById('infoBadge'),
 };
 
@@ -172,6 +179,28 @@ function log(msg, type='sys'){
 }
 
 function setState(text){ ui.stateBadge.textContent = text; }
+
+function canSpeak(){
+  return typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+}
+
+function speakText(text){
+  if(!canSpeak()){
+    log('このブラウザは読み上げに対応していません', 'ng');
+    return;
+  }
+  const msg = String(text || '').trim();
+  if(!msg) return;
+
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(msg);
+  u.lang = 'ja-JP';
+  u.rate = 1;
+  u.pitch = 1;
+  u.onstart = ()=> log('読み上げ開始', 'ok');
+  u.onerror = (e)=> log('読み上げ失敗: ' + String(e.error || e), 'ng');
+  window.speechSynthesis.speak(u);
+}
 
 function escapeHTML(s){
   return String(s||'')
@@ -468,6 +497,10 @@ function send(){
   addBubble('ai', r.text);
   store.addConv('ai', r.text);
 
+  if(ui.autoSpeak.checked){
+    speakText(r.text);
+  }
+
   updateInfo();
 }
 
@@ -488,6 +521,14 @@ ui.btnCopyLast.addEventListener('click', async ()=>{
   }catch(e){
     log('コピー失敗: ' + String(e), 'ng');
   }
+});
+
+ui.btnSpeakLast.addEventListener('click', ()=>{
+  if(!lastAIText){
+    log('読み上げ対象のAI返答がありません', 'ng');
+    return;
+  }
+  speakText(lastAIText);
 });
 
 /* -----------------------------
