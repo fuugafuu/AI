@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Local AI Chat (KB + 国語辞典PDF + .AIdeta連動)</title>
+<style>
+:root{
+  --bg:#061027; --panel:#0b1626; --muted:#97a8d8; --accent:#60e6ff;
+  --glass:rgba(255,255,255,0.03); --line:rgba(255,255,255,0.06);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Hiragino Kaku Gothic ProN",Meiryo;}
+body{background:linear-gradient(180deg,var(--bg),#071029);color:#e6f0ff;padding:12px}
+h1{font-size:16px;margin:0 0 6px 0}
+.small{font-size:12px;color:var(--muted)}
+.wrap{display:grid;grid-template-columns:420px 1fr;gap:12px;height:calc(100vh - 24px)}
+.left,.right{background:linear-gradient(180deg,var(--panel),#071424);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto}
+.section{background:rgba(255,255,255,0.02);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.input,textarea,button{font-size:13px}
+.input,textarea{
+  width:100%; padding:8px; border-radius:8px;
+  border:1px solid rgba(255,255,255,0.08);
+  background:transparent; color:inherit;
+}
+.btn{
+  padding:8px 10px;border-radius:8px;
+  border:1px solid rgba(255,255,255,0.08);
+  cursor:pointer;color:#eaf6ff;
+  background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+}
+.btn:active{transform:translateY(1px)}
+.badge{display:inline-block;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);font-size:12px;color:var(--muted)}
+.log{height:170px;overflow:auto;padding:10px;border-radius:8px;background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.06)}
+.kv{font-size:12px;color:rgba(255,255,255,0.7);white-space:pre-wrap}
+.ok{color:#9fffd0}
+.ng{color:#ff9fb3}
+.msgs{height:calc(100vh - 260px);overflow:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.06);padding:10px;background:rgba(0,0,0,0.16)}
+.bubble{padding:10px;border-radius:12px;margin:8px 0;border:1px solid rgba(255,255,255,0.06)}
+.user{background:rgba(96,230,255,0.05)}
+.ai{background:rgba(255,255,255,0.03)}
+.meta{font-size:11px;color:rgba(255,255,255,0.55);margin-bottom:6px}
+hr{border:0;border-top:1px solid rgba(255,255,255,0.06);margin:10px 0}
+.toggle{display:flex;gap:8px;align-items:center}
+.toggle input{transform:scale(1.1)}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+
+  <div class="left">
+    <h1>Local AI Chat</h1>
+    <div class="small">.AIdeta連動 / 学習KB / 国語辞典PDF / 完全ローカル</div>
+
+    <div class="section">
+      <div class="row" style="justify-content:space-between">
+        <div class="toggle">
+          <input type="checkbox" id="kbOnly">
+          <label for="kbOnly" class="small">学習データしか使わないモード</label>
+        </div>
+        <span class="badge" id="stateBadge">起動中…</span>
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btnOpenEditor">.AIdeta Editor を開く</button>
+        <button class="btn" id="btnExport">.AIdetaを書き出し</button>
+      </div>
+
+      <div class="small" style="margin-top:10px">
+        学習方法：<br>
+        <b>覚えて 〇〇は△△</b> / <b>学習 〇〇は△△</b> / <b>追加 〇〇は△△</b>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">国語辞典PDF</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnLoadPdf">辞典PDFを読み込む</button>
+        <input type="file" id="pdfFile" accept="application/pdf" style="display:none">
+        <button class="btn" id="btnClearDict">辞典クリア</button>
+      </div>
+      <div class="small" style="margin-top:8px">
+        ※同フォルダに置いてもOKだけど、確実なのは「手動選択」。
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">ログ</div>
+      <div id="log" class="log"></div>
+    </div>
+
+    <div class="section">
+      <div class="small">デバッグ</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnClearConv">会話ログ削除</button>
+        <button class="btn" id="btnCleanKB">KB重複整理</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="section" style="margin-bottom:10px">
+      <div class="small">会話専用エリア</div>
+      <div class="kv">返答ルール：学習KBが優先。辞典が該当すれば辞典回答。学習のみモードならKB以外は返さない。</div>
+    </div>
+
+    <div id="msgs" class="msgs"></div>
+
+    <div class="section" style="margin-top:10px">
+      <div class="row">
+        <textarea id="input" class="input" rows="3" placeholder="ここに入力して Enter（Shift+Enterで改行）"></textarea>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnSend">送信</button>
+        <button class="btn" id="btnCopyLast">最後のAI返答をコピー</button>
+        <span class="badge" id="infoBadge">ready</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- 共通ストア -->
+<script src="./aistore.js"></script>
+
+<script>
+'use strict';
+
+/* -----------------------------
+   DOM
+----------------------------- */
+const ui = {
+  kbOnly: document.getElementById('kbOnly'),
+  stateBadge: document.getElementById('stateBadge'),
+
+  btnOpenEditor: document.getElementById('btnOpenEditor'),
+  btnExport: document.getElementById('btnExport'),
+
+  btnLoadPdf: document.getElementById('btnLoadPdf'),
+  pdfFile: document.getElementById('pdfFile'),
+  btnClearDict: document.getElementById('btnClearDict'),
+
+  log: document.getElementById('log'),
+
+  btnClearConv: document.getElementById('btnClearConv'),
+  btnCleanKB: document.getElementById('btnCleanKB'),
+
+  msgs: document.getElementById('msgs'),
+  input: document.getElementById('input'),
+  btnSend: document.getElementById('btnSend'),
+  btnCopyLast: document.getElementById('btnCopyLast'),
+  infoBadge: document.getElementById('infoBadge'),
+};
+
+let store = null;
+let lastAIText = "";
+
+/* -----------------------------
+   helpers
+----------------------------- */
+function log(msg, type='sys'){
+  const div = document.createElement('div');
+  const t = new Date().toLocaleTimeString();
+  div.className = 'kv';
+  if(type === 'ok') div.className = 'kv ok';
+  if(type === 'ng') div.className = 'kv ng';
+  div.textContent = `[${t}] ${msg}`;
+  ui.log.appendChild(div);
+  ui.log.scrollTop = ui.log.scrollHeight;
+}
+
+function setState(text){ ui.stateBadge.textContent = text; }
+
+function escapeHTML(s){
+  return String(s||'')
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;');
+}
+
+function addBubble(role, text){
+  const b = document.createElement('div');
+  b.className = 'bubble ' + (role === 'user' ? 'user' : 'ai');
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = (role === 'user' ? 'You' : 'AI') + ' • ' + new Date().toLocaleTimeString();
+  const body = document.createElement('div');
+  body.className = 'kv';
+  body.innerHTML = escapeHTML(text).replace(/\n/g,'<br>');
+  b.appendChild(meta);
+  b.appendChild(body);
+  ui.msgs.appendChild(b);
+  ui.msgs.scrollTop = ui.msgs.scrollHeight;
+}
+
+/* -----------------------------
+   init store
+----------------------------- */
+function initStore(){
+  if(!window.AIStore){
+    setState('aistore.js未ロード');
+    log('aistore.js が読み込めていません。ファイル名/場所を確認。', 'ng');
+    return false;
+  }
+  store = new window.AIStore('AIdeta_shared_plain');
+  setState('AIStore OK');
+  log('AIStore OK', 'ok');
+
+  // UI反映
+  ui.kbOnly.checked = !!store.data.settings.kbOnlyMode;
+
+  // 会話復元
+  restoreConv();
+
+  return true;
+}
+
+function restoreConv(){
+  ui.msgs.innerHTML = '';
+  const conv = (store.data.conv || []);
+  for(const it of conv){
+    if(!it || !it.role) continue;
+    addBubble(it.role, String(it.text||''));
+    if(it.role === 'ai') lastAIText = String(it.text||'');
+  }
+}
+
+/* -----------------------------
+   UI events
+----------------------------- */
+ui.kbOnly.addEventListener('change', ()=>{
+  if(!store) return;
+  store.data.settings.kbOnlyMode = !!ui.kbOnly.checked;
+  store.saveToLocal();
+  log('kbOnlyMode = ' + store.data.settings.kbOnlyMode, 'ok');
+});
+
+ui.btnOpenEditor.addEventListener('click', ()=>{
+  // 同フォルダ想定
+  window.open('./aide-editor.html', '_blank');
+});
+
+ui.btnExport.addEventListener('click', ()=>{
+  if(!store) return;
+  const text = store.exportPlain();
+  const blob = new Blob([text], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'AIdeta_export_plain.AIdeta';
+  a.click();
+  log('.AIdeta を書き出しました', 'ok');
+});
+
+ui.btnClearConv.addEventListener('click', ()=>{
+  if(!store) return;
+  if(!confirm('会話ログを削除しますか？')) return;
+  store.clearConv();
+  restoreConv();
+  log('会話ログ削除', 'ok');
+});
+
+ui.btnCleanKB.addEventListener('click', ()=>{
+  if(!store) return;
+  const r = store.cleanKB();
+  log(`KB整理: ${r.before} → ${r.after}`, 'ok');
+});
+
+/* -----------------------------
+   pdf.js load
+----------------------------- */
+let pdfjsLib = null;
+
+async function loadPdfJsCDN(){
+  if(pdfjsLib) return true;
+
+  // pdf.js v4系（mjs）
+  const mainUrl = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.mjs";
+  const workerUrl = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.mjs";
+
+  try{
+    const mod = await import(mainUrl);
+    pdfjsLib = mod;
+
+    // これが無いと「No GlobalWorkerOptions.workerSrc」
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+
+    log("pdf.js CDN(mjs) OK", "ok");
+    return true;
+  }catch(e){
+    log("pdf.js CDN(mjs) 読込失敗: " + String(e), "ng");
+    return false;
+  }
+}
+
+/* -----------------------------
+   dict parse (simple)
+----------------------------- */
+function normalizeText(s){
+  return String(s||'').replace(/\r/g,'').replace(/[ \t]+/g,' ').trim();
+}
+
+function extractHeadwordCandidates(line){
+  // 超ざっくり：先頭が短めで、空白が少ない行を見出し語候補にする
+  const t = normalizeText(line);
+  if(!t) return null;
+
+  // 記号だけは無視
+  if(/^[^ぁ-んァ-ヴー一-龠々A-Za-z0-9]+$/.test(t)) return null;
+
+  // 長すぎるのは見出し語っぽくない
+  if(t.length > 18) return null;
+
+  // 「。」が入ってると説明文っぽい
+  if(t.includes('。')) return null;
+
+  // 数字だけは無視
+  if(/^[0-9]+$/.test(t)) return null;
+
+  return t;
+}
+
+function buildDictItemsFromPages(pagesText){
+  // pagesText: [{page, text}]
+  // 1ページから見出し語を複数拾う
+  const items = [];
+  for(const p of pagesText){
+    const lines = String(p.text||'').split('\n').map(normalizeText).filter(Boolean);
+
+    // ページの先頭からそれっぽい見出し語を拾う（最大6個）
+    let found = 0;
+    for(const line of lines){
+      const head = extractHeadwordCandidates(line);
+      if(!head) continue;
+
+      // 同ページで重複防止
+      const key = head + "@p" + p.page;
+      if(items.some(x=>x._key===key)) continue;
+
+      // 説明はページ全文を入れておく（検索用）
+      items.push({
+        id: "dict_" + p.page + "_" + found,
+        head,
+        text: p.text,
+        page: p.page,
+        _key: key
+      });
+
+      found++;
+      if(found >= 6) break;
+    }
+
+    // 1つも見出し語が取れないページは、ページそのものを1件として入れる
+    if(found === 0){
+      items.push({
+        id: "dict_" + p.page + "_page",
+        head: "(page " + p.page + ")",
+        text: p.text,
+        page: p.page,
+        _key: "page@" + p.page
+      });
+    }
+  }
+
+  // _key削除
+  for(const it of items) delete it._key;
+  return items;
+}
+
+async function parseDictionaryPDF(file){
+  const ok = await loadPdfJsCDN();
+  if(!ok) throw new Error("pdf.js load failed");
+
+  const buf = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({data: buf});
+  const pdf = await loadingTask.promise;
+
+  const pages = pdf.numPages;
+  const pagesText = [];
+
+  for(let i=1;i<=pages;i++){
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+
+    const strings = [];
+    for(const it of tc.items){
+      const s = it.str;
+      if(s) strings.push(s);
+    }
+    const joined = strings.join('\n');
+    pagesText.push({page:i, text: joined});
+  }
+
+  const items = buildDictItemsFromPages(pagesText);
+  return {items, pages};
+}
+
+/* -----------------------------
+   pdf events
+----------------------------- */
+ui.btnLoadPdf.addEventListener('click', ()=>{
+  ui.pdfFile.click();
+});
+
+ui.pdfFile.addEventListener('change', async (e)=>{
+  if(!store) return;
+  const f = e.target.files[0];
+  if(!f) return;
+
+  try{
+    setState("辞典解析中…");
+    log("PDF解析中…", "ok");
+
+    const r = await parseDictionaryPDF(f);
+
+    store.setDictItems(r.items, r.pages);
+
+    setState("辞典OK");
+    log(`ℹ️ 辞典解析完了: 見出し語=${store.data.dict.headwords} pages=${store.data.dict.pages}`, "ok");
+  }catch(err){
+    setState("辞典NG");
+    log("PDF解析失敗: " + String(err), "ng");
+  }
+});
+
+ui.btnClearDict.addEventListener('click', ()=>{
+  if(!store) return;
+  if(!confirm('辞典データを削除しますか？')) return;
+  store.clearDict();
+  log('辞典をクリアしました', 'ok');
+});
+
+/* -----------------------------
+   chat
+----------------------------- */
+function updateInfo(){
+  if(!store) return;
+  const kb = (store.data.kb||[]).length;
+  const conv = (store.data.conv||[]).length;
+  const dict = store.data.dict?.loaded ? store.data.dict.headwords : 0;
+  ui.infoBadge.textContent = `kb=${kb} conv=${conv} dict=${dict}`;
+}
+
+function aiReply(userText){
+  const r = store.answer(userText, {
+    kbOnly: store.data.settings.kbOnlyMode,
+    topK: store.data.settings.topK
+  });
+  return r;
+}
+
+function send(){
+  if(!store) return;
+  const text = ui.input.value.trim();
+  if(!text) return;
+
+  ui.input.value = '';
+
+  // user
+  addBubble('user', text);
+  store.addConv('user', text);
+
+  // ai
+  const r = aiReply(text);
+  lastAIText = r.text;
+
+  addBubble('ai', r.text);
+  store.addConv('ai', r.text);
+
+  updateInfo();
+}
+
+ui.btnSend.addEventListener('click', send);
+
+ui.input.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault();
+    send();
+  }
+});
+
+ui.btnCopyLast.addEventListener('click', async ()=>{
+  try{
+    if(!lastAIText) return;
+    await navigator.clipboard.writeText(lastAIText);
+    log('最後のAI返答をコピーしました', 'ok');
+  }catch(e){
+    log('コピー失敗: ' + String(e), 'ng');
+  }
+});
+
+/* -----------------------------
+   init
+----------------------------- */
+(function(){
+  const ok = initStore();
+  if(!ok) return;
+  updateInfo();
+  setState('ready');
+  log('起動完了', 'ok');
+})();
+</script>
+</body>
+</html>

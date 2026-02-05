@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>.AIdeta Editor (Offline / AES-GCM / Linked)</title>
+<style>
+:root{
+  --bg:#061027; --panel:#0b1626; --muted:#97a8d8; --accent:#60e6ff;
+  --glass:rgba(255,255,255,0.03); --line:rgba(255,255,255,0.05);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Hiragino Kaku Gothic ProN",Meiryo;}
+body{background:linear-gradient(180deg,var(--bg),#071029);color:#e6f0ff;padding:12px}
+h1{font-size:18px;margin:0 0 6px 0}
+.small{font-size:12px;color:var(--muted)}
+.wrap{display:grid;grid-template-columns:420px 1fr;gap:12px;height:calc(100vh - 24px)}
+.left,.right{background:linear-gradient(180deg,var(--panel),#071424);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto}
+.section{background:rgba(255,255,255,0.02);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.input,textarea,button{font-size:13px}
+.input,textarea{
+  width:100%; padding:8px; border-radius:8px;
+  border:1px solid rgba(255,255,255,0.06);
+  background:transparent; color:inherit;
+}
+textarea{min-height:520px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.4}
+.btn{
+  padding:8px 10px;border-radius:8px;
+  border:1px solid rgba(255,255,255,0.06);
+  cursor:pointer;color:#eaf6ff;
+  background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+}
+.btn:active{transform:translateY(1px)}
+.badge{display:inline-block;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);font-size:12px;color:var(--muted)}
+.log{height:200px;overflow:auto;padding:10px;border-radius:8px;background:rgba(0,0,0,0.2);border:1px solid rgba(255,255,255,0.05)}
+.kv{font-size:12px;color:rgba(255,255,255,0.7);white-space:pre-wrap}
+.ok{color:#9fffd0}
+.ng{color:#ff9fb3}
+hr{border:0;border-top:1px solid rgba(255,255,255,0.06);margin:10px 0}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+
+  <div class="left">
+    <h1>.AIdeta Editor</h1>
+    <div class="small">完全オフライン / AES-GCM / PBKDF2 / JSON編集 / chat.html と連動</div>
+
+    <div class="section">
+      <div class="small">連動ストレージキー</div>
+      <div class="row" style="margin-top:8px">
+        <span class="badge" id="keyBadge">AIdeta_main</span>
+      </div>
+      <div class="small" style="margin-top:8px">
+        chat.html もこのキーを使うようにしてあります。<br>
+        ここで保存すると、chat.html が同じデータを使います。
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">localStorage 連動</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnLoadLocal">localStorageから開く</button>
+        <button class="btn" id="btnSaveLocal">localStorageへ保存</button>
+      </div>
+      <div class="small" style="margin-top:8px">
+        ※ file://直開きでも動きます。<br>
+        ※ ただしブラウザによっては localStorage の扱いが変わります。
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="row">
+        <button class="btn" id="btnOpen">.AIdeta を開く</button>
+        <input type="file" id="file" accept=".AIdeta,json,application/json,text/plain" style="display:none">
+        <span class="badge" id="fileInfo">未ロード</span>
+      </div>
+      <div class="small" style="margin-top:8px">
+        暗号化されている場合、パスワードが必要です。<br>
+        パスが無い場合は復号できません（仕様）。
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">暗号化パスワード</div>
+      <input id="pass" class="input" placeholder="パスワード（空ならプレーン扱い）" />
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnDecrypt">復号して読み込み</button>
+        <button class="btn" id="btnDetect">形式判定</button>
+      </div>
+      <div class="small" style="margin-top:8px">
+        暗号化形式: { v:1, salt, iv, data }<br>
+        salt/iv/data は Base64
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">編集</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnFormat">JSON整形</button>
+        <button class="btn" id="btnValidate">JSON検証</button>
+        <button class="btn" id="btnExtractStats">統計</button>
+        <button class="btn" id="btnBackup">バックアップ</button>
+        <button class="btn" id="btnClear">画面クリア</button>
+      </div>
+      <div class="small" style="margin-top:8px">
+        ※JSONが壊れていると保存できません。
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">保存</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="btnSavePlain">プレーンで保存</button>
+        <button class="btn" id="btnSaveEnc">暗号化して保存</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">ログ</div>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="section">
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <div class="small">JSON Editor</div>
+          <div class="kv">ここを直接編集してOK</div>
+        </div>
+        <div>
+          <span class="badge" id="modeBadge">未ロード</span>
+        </div>
+      </div>
+      <textarea id="editor" class="input" spellcheck="false"
+        placeholder="ここに復号された JSON が出ます。直接編集できます。"></textarea>
+    </div>
+
+    <div class="section">
+      <div class="small">ヒント</div>
+      <div class="kv">
+よくある構造例：
+{
+  "meta": {...},
+  "kb": [ { "id":"..", "title":"..", "text":"..", "tags":[], "created":123 } ],
+  "conv": [ { "role":"user","text":"..","time":123 } ]
+}
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+
+const LINKED_KEY = 'AIdeta_main';
+
+/* -----------------------------
+   DOM
+----------------------------- */
+const ui = {
+  btnLoadLocal: document.getElementById('btnLoadLocal'),
+  btnSaveLocal: document.getElementById('btnSaveLocal'),
+
+  btnOpen: document.getElementById('btnOpen'),
+  file: document.getElementById('file'),
+  fileInfo: document.getElementById('fileInfo'),
+
+  pass: document.getElementById('pass'),
+  btnDecrypt: document.getElementById('btnDecrypt'),
+  btnDetect: document.getElementById('btnDetect'),
+
+  btnFormat: document.getElementById('btnFormat'),
+  btnValidate: document.getElementById('btnValidate'),
+  btnExtractStats: document.getElementById('btnExtractStats'),
+  btnBackup: document.getElementById('btnBackup'),
+  btnClear: document.getElementById('btnClear'),
+
+  btnSavePlain: document.getElementById('btnSavePlain'),
+  btnSaveEnc: document.getElementById('btnSaveEnc'),
+
+  log: document.getElementById('log'),
+  editor: document.getElementById('editor'),
+  modeBadge: document.getElementById('modeBadge')
+};
+
+let loadedFileName = '';
+let loadedRawText = '';
+let lastParsedObj = null;
+
+/* -----------------------------
+   helpers
+----------------------------- */
+function log(msg, type='sys'){
+  const div = document.createElement('div');
+  const t = new Date().toLocaleTimeString();
+  div.className = 'kv';
+  if(type === 'ok') div.className = 'kv ok';
+  if(type === 'ng') div.className = 'kv ng';
+  div.textContent = `[${t}] ${msg}`;
+  ui.log.appendChild(div);
+  ui.log.scrollTop = ui.log.scrollHeight;
+}
+function setMode(text){
+  ui.modeBadge.textContent = text;
+}
+function downloadText(filename, text){
+  const blob = new Blob([text], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+}
+function safeJsonParse(s, fallback=null){
+  try{ return JSON.parse(s); }catch(e){ return fallback; }
+}
+
+/* -----------------------------
+   base64 utils (fixed)
+----------------------------- */
+function bufToB64(buf){
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for(let i=0;i<bytes.length;i+=chunk){
+    const sub = bytes.subarray(i, i+chunk);
+    bin += String.fromCharCode.apply(null, sub);
+  }
+  return btoa(bin);
+}
+function b64ToBuf(b64){
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/* -----------------------------
+   crypto (PBKDF2 + AES-GCM)
+----------------------------- */
+async function deriveKey(password, saltU8){
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return await crypto.subtle.deriveKey(
+    { name:'PBKDF2', salt: saltU8, iterations: 200000, hash:'SHA-256' },
+    base,
+    { name:'AES-GCM', length: 256 },
+    false,
+    ['encrypt','decrypt']
+  );
+}
+
+async function encryptAIdeta(bundleObj, password){
+  const enc = new TextEncoder();
+  const plain = enc.encode(JSON.stringify(bundleObj));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password, salt);
+  const cipher = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, plain);
+  return JSON.stringify({
+    v: 1,
+    salt: bufToB64(salt.buffer),
+    iv: bufToB64(iv.buffer),
+    data: bufToB64(cipher)
+  }, null, 2);
+}
+
+async function decryptAIdeta(text, password){
+  const obj = JSON.parse(text);
+  if(!obj || !obj.data || !obj.salt || !obj.iv) throw new Error('Invalid AIdeta format');
+  const salt = new Uint8Array(b64ToBuf(obj.salt));
+  const iv = new Uint8Array(b64ToBuf(obj.iv));
+  const data = b64ToBuf(obj.data);
+  const key = await deriveKey(password, salt);
+  const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv}, key, data);
+  const dec = new TextDecoder().decode(plain);
+  return JSON.parse(dec);
+}
+
+/* -----------------------------
+   detect
+----------------------------- */
+function detectFormat(text){
+  try{
+    const j = JSON.parse(text);
+    if(j && typeof j === 'object'){
+      if(j.data && j.salt && j.iv) return 'encrypted';
+      return 'plain';
+    }
+    return 'unknown';
+  }catch(e){
+    return 'unknown';
+  }
+}
+
+function tryParseEditor(){
+  const txt = ui.editor.value || '';
+  try{
+    const obj = JSON.parse(txt);
+    return { ok:true, obj };
+  }catch(e){
+    return { ok:false, err: e };
+  }
+}
+
+function validateEditor(){
+  const res = tryParseEditor();
+  if(!res.ok){
+    log('JSON検証: NG — ' + res.err, 'ng');
+    return false;
+  }
+  log('JSON検証: OK', 'ok');
+  return true;
+}
+
+function formatEditor(){
+  const res = tryParseEditor();
+  if(!res.ok){
+    log('JSONが壊れているので整形できません: ' + res.err, 'ng');
+    return;
+  }
+  ui.editor.value = JSON.stringify(res.obj, null, 2);
+  log('JSON整形 完了', 'ok');
+}
+
+function statsFromObj(obj){
+  const out = [];
+  try{
+    const kb = Array.isArray(obj.kb) ? obj.kb : [];
+    const conv = Array.isArray(obj.conv) ? obj.conv : [];
+    out.push('KB items: ' + kb.length);
+    out.push('CONV: ' + conv.length);
+    out.push('meta.name: ' + (obj.meta?.name || '(none)'));
+    out.push('created: ' + (obj.meta?.created || '(none)'));
+  }catch(e){
+    out.push('統計取得失敗: ' + e);
+  }
+  return out;
+}
+
+/* -----------------------------
+   linked localStorage
+----------------------------- */
+function loadLinked(){
+  const raw = localStorage.getItem(LINKED_KEY);
+  if(!raw){
+    log('localStorageに ' + LINKED_KEY + ' がありません', 'ng');
+    return;
+  }
+  const fmt = detectFormat(raw);
+  if(fmt !== 'plain'){
+    log('localStorageの中身が暗号化っぽいです。ファイルとして開いて復号してください。', 'ng');
+    return;
+  }
+  const obj = safeJsonParse(raw);
+  if(!obj){
+    log('localStorageのJSONが壊れています', 'ng');
+    return;
+  }
+  ui.editor.value = JSON.stringify(obj, null, 2);
+  setMode('localStorage(plain)');
+  log('localStorageから読み込みOK', 'ok');
+}
+
+function saveLinked(){
+  if(!validateEditor()) return;
+  const txt = ui.editor.value;
+  localStorage.setItem(LINKED_KEY, txt);
+  setMode('localStorage(saved)');
+  log('localStorageへ保存OK: ' + LINKED_KEY, 'ok');
+}
+
+/* -----------------------------
+   events
+----------------------------- */
+ui.btnLoadLocal.addEventListener('click', loadLinked);
+ui.btnSaveLocal.addEventListener('click', saveLinked);
+
+ui.btnOpen.addEventListener('click', ()=> ui.file.click());
+
+ui.file.addEventListener('change', async ()=>{
+  const f = ui.file.files && ui.file.files[0];
+  if(!f) return;
+  loadedFileName = f.name;
+  loadedRawText = await f.text();
+  ui.fileInfo.textContent = loadedFileName;
+  setMode('ファイル読込済み');
+  log('ファイル読み込み: ' + loadedFileName, 'ok');
+
+  const fmt = detectFormat(loadedRawText);
+  if(fmt === 'plain'){
+    ui.editor.value = loadedRawText;
+    setMode('プレーンJSON');
+    log('プレーンとして読み込みました', 'ok');
+  }else if(fmt === 'encrypted'){
+    ui.editor.value = '';
+    setMode('暗号化');
+    log('暗号化形式です。パスを入れて復号してください。', 'ok');
+  }else{
+    ui.editor.value = loadedRawText;
+    setMode('不明');
+    log('形式不明。JSONか確認してください。', 'ng');
+  }
+});
+
+ui.btnDetect.addEventListener('click', ()=>{
+  if(!loadedRawText){
+    log('ファイルが未ロードです', 'ng');
+    return;
+  }
+  const fmt = detectFormat(loadedRawText);
+  log('形式判定: ' + fmt, 'ok');
+});
+
+ui.btnDecrypt.addEventListener('click', async ()=>{
+  if(!loadedRawText){
+    log('ファイルが未ロードです', 'ng');
+    return;
+  }
+  const fmt = detectFormat(loadedRawText);
+  if(fmt !== 'encrypted'){
+    log('暗号化形式ではありません（プレーンの可能性）', 'ng');
+    ui.editor.value = loadedRawText;
+    return;
+  }
+  const pass = ui.pass.value || '';
+  if(!pass){
+    log('パスワードが空です。復号できません。', 'ng');
+    return;
+  }
+  try{
+    log('復号中…（PBKDF2 200000回）');
+    const obj = await decryptAIdeta(loadedRawText, pass);
+    lastParsedObj = obj;
+    ui.editor.value = JSON.stringify(obj, null, 2);
+    setMode('復号済みJSON');
+    log('復号成功。編集できます。', 'ok');
+  }catch(e){
+    log('復号失敗: ' + String(e), 'ng');
+  }
+});
+
+ui.btnFormat.addEventListener('click', formatEditor);
+ui.btnValidate.addEventListener('click', ()=> validateEditor());
+
+ui.btnExtractStats.addEventListener('click', ()=>{
+  const res = tryParseEditor();
+  if(!res.ok){
+    log('統計: JSONが壊れています: ' + res.err, 'ng');
+    return;
+  }
+  const stats = statsFromObj(res.obj);
+  log('--- 統計 ---');
+  stats.forEach(s=>log(s));
+  log('------------');
+});
+
+ui.btnBackup.addEventListener('click', ()=>{
+  if(!ui.editor.value.trim()){
+    log('バックアップする内容が空です', 'ng');
+    return;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g,'-');
+  downloadText('backup_' + stamp + '.json', ui.editor.value);
+  log('バックアップ保存しました', 'ok');
+});
+
+ui.btnClear.addEventListener('click', ()=>{
+  if(!confirm('画面をクリアしますか？（ファイル自体は消えません）')) return;
+  ui.editor.value = '';
+  loadedRawText = '';
+  loadedFileName = '';
+  ui.fileInfo.textContent = '未ロード';
+  setMode('未ロード');
+  log('画面クリアしました', 'ok');
+});
+
+ui.btnSavePlain.addEventListener('click', ()=>{
+  if(!validateEditor()) return;
+  const nameBase = loadedFileName ? loadedFileName.replace(/\.(AIdeta|json)$/i,'') : 'bundle';
+  downloadText(nameBase + '_plain.AIdeta', ui.editor.value);
+  log('プレーンで保存しました', 'ok');
+});
+
+ui.btnSaveEnc.addEventListener('click', async ()=>{
+  if(!validateEditor()) return;
+  const pass = ui.pass.value || '';
+  if(!pass){
+    log('暗号化保存にはパスワードが必要です', 'ng');
+    return;
+  }
+  try{
+    const obj = JSON.parse(ui.editor.value);
+    log('暗号化中…（PBKDF2 200000回）');
+    const out = await encryptAIdeta(obj, pass);
+    const nameBase = loadedFileName ? loadedFileName.replace(/\.(AIdeta|json)$/i,'') : 'bundle';
+    downloadText(nameBase + '_encrypted.AIdeta', out);
+    log('暗号化して保存しました', 'ok');
+  }catch(e){
+    log('暗号化保存失敗: ' + String(e), 'ng');
+  }
+});
+
+/* -----------------------------
+   init
+----------------------------- */
+setMode('未ロード');
+log('起動完了。', 'ok');
+log('chat.html と連動するには localStorageキー: ' + LINKED_KEY, 'ok');
+</script>
+</body>
+</html>

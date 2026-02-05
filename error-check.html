@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Local AI - エラーチェッカー</title>
+<link rel="stylesheet" href="./style.css">
+<style>
+  :root{--ok:#16a34a;--ng:#ef4444;--warn:#f59e0b}
+  body{max-width:1100px;margin:0 auto;padding:18px}
+  .card{background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:14px;margin:12px 0}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .pill{padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid rgba(255,255,255,0.15)}
+  .ok{color:var(--ok);border-color:rgba(22,163,74,0.35);background:rgba(22,163,74,0.08)}
+  .ng{color:var(--ng);border-color:rgba(239,68,68,0.35);background:rgba(239,68,68,0.08)}
+  .warn{color:var(--warn);border-color:rgba(245,158,11,0.35);background:rgba(245,158,11,0.08)}
+  pre{white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,0.25);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.08);max-height:260px;overflow:auto}
+  code{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;}
+  button{cursor:pointer}
+  .btn{padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.06);color:#fff}
+  .btn:hover{background:rgba(255,255,255,0.09)}
+  .small{opacity:.85;font-size:13px}
+  .grid{display:grid;grid-template-columns:1fr;gap:12px}
+  @media (min-width:900px){.grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+  <h1>Local AI - エラーチェッカー</h1>
+  <p class="small">
+    このページは <b>プロジェクトが正しく繋がっているか</b> と <b>エラーが出ていないか</b> を一発で確認するための診断ページです。<br>
+    <b>chat.html が動かないとき</b>は、まずここを開いてください。
+  </p>
+
+  <div class="card">
+    <div class="row">
+      <button class="btn" id="btnRun">診断を実行</button>
+      <button class="btn" id="btnOpenChat">chat.html を開く</button>
+      <button class="btn" id="btnOpenEditor">aide-editor.html を開く</button>
+      <span id="overall" class="pill warn">未診断</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>① 必須ファイル存在チェック</h2>
+      <div id="files"></div>
+      <p class="small">※ fetch で確認します。file:// 直開きだと CORS で失敗する場合があります。</p>
+    </div>
+
+    <div class="card">
+      <h2>② JSモジュール読み込みチェック</h2>
+      <div id="modules"></div>
+      <pre id="modLog"></pre>
+    </div>
+
+    <div class="card">
+      <h2>③ PDF.js チェック</h2>
+      <div id="pdfjs"></div>
+      <p class="small">
+        ローカル配置(A)の場合は同フォルダに <code>pdf.min.js</code> と <code>pdf.worker.min.js</code> を置く。<br>
+        CDN(B)の場合はネットが必要。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>④ エラー監視</h2>
+      <div class="row">
+        <span class="pill warn">このページを開いてる間のエラーを捕捉</span>
+      </div>
+      <pre id="errLog"></pre>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  const errLog = [];
+  function pushErr(type, msg, src, line, col, err){
+    const t = new Date().toLocaleString();
+    const s = `[${t}] ${type}: ${msg}` +
+      (src ? `\n  at ${src}:${line}:${col}` : "") +
+      (err && err.stack ? `\n  stack: ${err.stack}` : "");
+    errLog.push(s);
+    $("errLog").textContent = errLog.join("\n\n");
+  }
+
+  window.addEventListener("error", (e) => {
+    pushErr("error", e.message || String(e.error || e), e.filename, e.lineno, e.colno, e.error);
+  });
+
+  window.addEventListener("unhandledrejection", (e) => {
+    const r = e.reason;
+    pushErr("unhandledrejection", (r && r.message) ? r.message : String(r), "", 0, 0, r);
+  });
+
+  function pill(text, cls){
+    return `<span class="pill ${cls}">${text}</span>`;
+  }
+
+  async function checkFiles(){
+    const list = [
+      "./chat.html",
+      "./aide-editor.html",
+      "./aistore.js",
+      "./ai_core.js",
+      "./chat_engine.js",
+      "./chat_engine_learn_only.js",
+      "./learning_store.js",
+      "./crypto_aideta.js",
+      "./style.css"
+    ];
+    const out = [];
+    let okCount = 0;
+
+    for(const f of list){
+      try{
+        const res = await fetch(f, {cache:"no-store"});
+        if(res.ok){
+          okCount++;
+          out.push(`<div class="row"><code>${f}</code>${pill("OK", "ok")}</div>`);
+        }else{
+          out.push(`<div class="row"><code>${f}</code>${pill("NG ("+res.status+")", "ng")}</div>`);
+        }
+      }catch(e){
+        out.push(`<div class="row"><code>${f}</code>${pill("NG (fetch失敗)", "ng")}</div>`);
+      }
+    }
+    $("files").innerHTML = out.join("");
+    return okCount === list.length;
+  }
+
+  async function checkModules(){
+    const log = [];
+    let ok = true;
+
+    async function imp(path){
+      try{
+        const m = await import(path + "?t=" + Date.now());
+        log.push(`OK: import ${path}`);
+        return m;
+      }catch(e){
+        ok = false;
+        log.push(`NG: import ${path}`);
+        log.push("  " + (e && e.message ? e.message : String(e)));
+        return null;
+      }
+    }
+
+    await imp("./aistore.js");
+    await imp("./ai_core.js");
+    await imp("./chat_engine.js");
+    await imp("./chat_engine_learn_only.js");
+    await imp("./learning_store.js");
+    await imp("./crypto_aideta.js");
+
+    $("modLog").textContent = log.join("\n");
+    $("modules").innerHTML = ok ? pill("モジュールOK", "ok") : pill("モジュールNG", "ng");
+    return ok;
+  }
+
+  async function checkPdfjs(){
+    const localFiles = ["./pdf.min.js", "./pdf.worker.min.js"];
+    let localOk = true;
+    for(const f of localFiles){
+      try{
+        const res = await fetch(f, {cache:"no-store"});
+        if(!res.ok) localOk = false;
+      }catch(e){
+        localOk = false;
+      }
+    }
+
+    let libOk = false;
+    let mode = "";
+    if(localOk){
+      mode = "A（ローカル）";
+      try{
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "./pdf.min.js?t=" + Date.now();
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("pdf.min.js 読み込み失敗"));
+          document.head.appendChild(s);
+        });
+        if(window.pdfjsLib && window.pdfjsLib.getDocument){
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.js";
+          libOk = true;
+        }
+      }catch(e){
+        libOk = false;
+      }
+    }else{
+      mode = "B（CDN）";
+      try{
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://unpkg.com/pdfjs-dist/build/pdf.min.js";
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("CDN読み込み失敗"));
+          document.head.appendChild(s);
+        });
+        if(window.pdfjsLib && window.pdfjsLib.getDocument){
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://unpkg.com/pdfjs-dist/build/pdf.worker.min.js";
+          libOk = true;
+        }
+      }catch(e){
+        libOk = false;
+      }
+    }
+
+    const out = [];
+    out.push(`<div class="row">${pill("判定モード: " + mode, "warn")}</div>`);
+    out.push(`<div class="row">${libOk ? pill("pdfjsLib OK", "ok") : pill("pdfjsLib NG", "ng")}</div>`);
+    if(!libOk){
+      out.push(`<p class="small">PDF辞典が必要なら、A(ローカル)推奨。CDNは学校回線で死にやすい。</p>`);
+    }
+    $("pdfjs").innerHTML = out.join("");
+    return libOk;
+  }
+
+  function setOverall(ok){
+    $("overall").className = "pill " + (ok ? "ok" : "ng");
+    $("overall").textContent = ok ? "診断OK（起動可能）" : "診断NG（どこか壊れてる）";
+  }
+
+  $("btnOpenChat").onclick = () => location.href = "./chat.html";
+  $("btnOpenEditor").onclick = () => location.href = "./aide-editor.html";
+
+  $("btnRun").onclick = async () => {
+    $("overall").textContent = "診断中...";
+    $("overall").className = "pill warn";
+
+    const a = await checkFiles();
+    const b = await checkModules();
+    await checkPdfjs(); // PDFは任意
+
+    setOverall(a && b);
+  };
+
+  setTimeout(() => $("btnRun").click(), 50);
+})();
+</script>
+</body>
+</html>
